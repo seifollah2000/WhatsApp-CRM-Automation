@@ -1,0 +1,273 @@
+name: whatsapp-crm
+
+# ---------------------------------------------------------------------------
+# WhatsApp CRM & Automation - Docker Compose
+#
+# Usage (from the repository root):
+#   cp .env.example .env
+#   docker compose --env-file .env -f infrastructure/docker-compose.yml up -d --build
+#
+# Profiles:
+#   dev        -> Mailpit + MinIO (local email and S3-compatible storage)
+#   production -> Nginx reverse proxy
+#   tools      -> one-off migration/seed containers
+# ---------------------------------------------------------------------------
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: whatsapp-crm-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wa_crm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wa_crm}
+      POSTGRES_DB: ${POSTGRES_DB:-wa_crm}
+      PGDATA: /var/lib/postgresql/data
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/01-extensions.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: whatsapp-crm-redis
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app-network
+
+  api:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.api
+    image: whatsapp-crm-api
+    container_name: whatsapp-crm-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 4000
+      API_PREFIX: ${API_PREFIX:-api/v1}
+      APP_NAME: ${APP_NAME:-WA CRM}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      API_URL: ${API_URL:-http://localhost:4000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wa_crm}:${POSTGRES_PASSWORD:-wa_crm}@postgres:5432/${POSTGRES_DB:-wa_crm}?schema=public
+      REDIS_URL: redis://redis:6379
+      QUEUE_DRIVER: ${QUEUE_DRIVER:-bullmq}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-900}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-2592000}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-lax}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      ALLOW_DEV_ENDPOINTS: ${ALLOW_DEV_ENDPOINTS:-false}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      MAIL_DRIVER: ${MAIL_DRIVER:-log}
+      MAIL_FROM: ${MAIL_FROM:-WA CRM <no-reply@example.com>}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-meta}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_API_VERSION: ${META_API_VERSION:-v21.0}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      UPLOAD_DIR: /app/uploads
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-16}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      LICENSE_KEY: ${LICENSE_KEY:-}
+      LICENSE_HOLDER: ${LICENSE_HOLDER:-}
+      RATE_LIMIT_DEFAULT_POINTS: ${RATE_LIMIT_DEFAULT_POINTS:-240}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      MESSAGES_PER_MINUTE_DEFAULT: ${MESSAGES_PER_MINUTE_DEFAULT:-60}
+      WEBHOOK_MAX_ATTEMPTS: ${WEBHOOK_MAX_ATTEMPTS:-5}
+      DATA_RETENTION_DAYS: ${DATA_RETENTION_DAYS:-365}
+      SEED_DEMO_EMAIL: ${SEED_DEMO_EMAIL:-owner@demo.local}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-}
+    ports:
+      - '${API_PORT:-4000}:4000'
+    volumes:
+      - api_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:4000/api/v1/health']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - app-network
+
+  web:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+        NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-WA CRM}
+    image: whatsapp-crm-web
+    container_name: whatsapp-crm-web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: '1'
+      PORT: 3000
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-WA CRM}
+    ports:
+      - '${WEB_PORT:-3000}:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:3000/login']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - app-network
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.api
+    image: whatsapp-crm-api
+    container_name: whatsapp-crm-migrate
+    restart: 'no'
+    command: ['pnpm', 'prisma:deploy']
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wa_crm}:${POSTGRES_PASSWORD:-wa_crm}@postgres:5432/${POSTGRES_DB:-wa_crm}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles:
+      - tools
+    networks:
+      - app-network
+
+  seed:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.api
+    image: whatsapp-crm-api
+    container_name: whatsapp-crm-seed
+    restart: 'no'
+    command: ['pnpm', 'prisma:seed']
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wa_crm}:${POSTGRES_PASSWORD:-wa_crm}@postgres:5432/${POSTGRES_DB:-wa_crm}?schema=public
+      REDIS_URL: redis://redis:6379
+      QUEUE_DRIVER: inline
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-development-only-access-secret-00000000}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-development-only-refresh-secret-0000000}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+      SEED_DEMO_EMAIL: ${SEED_DEMO_EMAIL:-owner@demo.local}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-demo123}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles:
+      - tools
+    networks:
+      - app-network
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: whatsapp-crm-mailpit
+    restart: unless-stopped
+    ports:
+      - '${MAILPIT_HTTP_PORT:-8025}:8025'
+      - '${MAILPIT_SMTP_PORT:-1025}:1025'
+    networks:
+      - app-network
+    profiles:
+      - dev
+
+  minio:
+    image: minio/minio:latest
+    container_name: whatsapp-crm-minio
+    restart: unless-stopped
+    command: ['server', '/data', '--console-address', ':9001']
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+    ports:
+      - '${MINIO_PORT:-9000}:9000'
+      - '${MINIO_CONSOLE_PORT:-9001}:9001'
+    volumes:
+      - minio_data:/data
+    networks:
+      - app-network
+    profiles:
+      - dev
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: whatsapp-crm-nginx
+    restart: unless-stopped
+    ports:
+      - '${NGINX_PORT:-80}:80'
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    profiles:
+      - production
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1/healthz']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  minio_data:
+    driver: local
+  api_uploads:
+    driver: local

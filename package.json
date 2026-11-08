@@ -1,0 +1,41 @@
+{
+  "name": "wa-crm",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted, multi-tenant WhatsApp CRM & Automation platform built on the official Meta WhatsApp Business Cloud API.",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "packageManager": "pnpm@12.4.2",
+  "engines": {
+    "node": ">=20.11.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @wa-crm/shared-types --filter @wa-crm/validation build && concurrently -n api,web -c blue,magenta \"pnpm --filter @wa-crm/api dev\" \"pnpm --filter @wa-crm/web dev\"",
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,yml,yaml,css}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,yml,yaml,css}\"",
+    "db:generate": "pnpm --filter @wa-crm/api prisma:generate",
+    "db:migrate": "pnpm --filter @wa-crm/api prisma:migrate",
+    "db:deploy": "pnpm --filter @wa-crm/api prisma:deploy",
+    "db:seed": "pnpm --filter @wa-crm/api prisma:seed",
+    "db:studio": "pnpm --filter @wa-crm/api prisma:studio",
+    "docker:up": "docker compose --env-file .env -f infrastructure/docker-compose.yml up -d --build",
+    "docker:dev": "docker compose --env-file .env -f infrastructure/docker-compose.yml --profile dev up -d --build",
+    "docker:prod": "docker compose --env-file .env -f infrastructure/docker-compose.yml --profile production up -d --build",
+    "docker:down": "docker compose --env-file .env -f infrastructure/docker-compose.yml down",
+    "docker:logs": "docker compose --env-file .env -f infrastructure/docker-compose.yml logs -f",
+    "docker:migrate": "docker compose --env-file .env -f infrastructure/docker-compose.yml --profile tools run --rm migrate",
+    "docker:seed": "docker compose --env-file .env -f infrastructure/docker-compose.yml --profile tools run --rm seed"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "concurrently": "^9.2.1",
+    "eslint": "^9.39.1",
+    "globals": "^16.5.0",
+    "prettier": "^3.6.2",
+    "typescript-eslint": "^8.72.1"
+  }
+}

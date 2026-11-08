@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+
+# ---------------------------------------------------------------------------
+# WhatsApp CRM API - production image
+# Build from the repository root:
+#   docker build -f infrastructure/Dockerfile.api -t whatsapp-crm-api .
+# ---------------------------------------------------------------------------
+
+FROM node:20-alpine AS base
+RUN apk add --no-cache libc6-compat openssl
+RUN corepack enable
+WORKDIR /app
+
+FROM base AS build
+ENV CI=true
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY packages/shared-types/package.json ./packages/shared-types/package.json
+COPY packages/validation/package.json ./packages/validation/package.json
+RUN pnpm install --frozen-lockfile
+COPY . .
+RUN pnpm --filter @wa-crm/shared-types build \
+  && pnpm --filter @wa-crm/validation build \
+  && pnpm --filter @wa-crm/api prisma:generate \
+  && pnpm --filter @wa-crm/api build
+
+FROM base AS runtime
+ENV NODE_ENV=production
+ENV PORT=4000
+COPY --from=build /app ./
+WORKDIR /app/apps/api
+EXPOSE 4000
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+  CMD wget -q --spider "http://127.0.0.1:${PORT}/${API_PREFIX:-api/v1}/health" || exit 1
+CMD ["node", "dist/main.js"]

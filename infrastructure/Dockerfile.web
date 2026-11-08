@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1
+
+# ---------------------------------------------------------------------------
+# WhatsApp CRM Web - production image
+# Build from the repository root:
+#   docker build -f infrastructure/Dockerfile.web -t whatsapp-crm-web .
+# ---------------------------------------------------------------------------
+
+FROM node:20-alpine AS base
+RUN apk add --no-cache libc6-compat
+RUN corepack enable
+WORKDIR /app
+
+FROM base AS build
+ENV CI=true
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY packages/shared-types/package.json ./packages/shared-types/package.json
+COPY packages/validation/package.json ./packages/validation/package.json
+RUN pnpm install --frozen-lockfile
+COPY . .
+ARG NEXT_PUBLIC_API_URL=http://localhost:4000
+ARG NEXT_PUBLIC_APP_NAME="WA CRM"
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME
+RUN pnpm --filter @wa-crm/shared-types build \
+  && pnpm --filter @wa-crm/validation build \
+  && pnpm --filter @wa-crm/web build
+
+FROM base AS runtime
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV PORT=3000
+COPY --from=build /app ./
+WORKDIR /app/apps/web
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+  CMD wget -q --spider "http://127.0.0.1:${PORT}/login" || exit 1
+CMD ["pnpm", "start"]
