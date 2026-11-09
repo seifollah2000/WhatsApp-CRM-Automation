@@ -160,7 +160,7 @@ export function Sidebar({
                 : 'Connect your WhatsApp Business number to go live.'}
             </p>
             <Link
-              href="/settings?tab=whatsapp"
+              href="/whatsapp"
               className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-foreground hover:text-primary"
             >
               {connected ? 'Manage connection' : 'Connect now'}
